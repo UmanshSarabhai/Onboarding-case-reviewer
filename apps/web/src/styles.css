@@ -1,0 +1,92 @@
+body {
+  font-family: system-ui, sans-serif;
+  margin: 0;
+  color: #1f2933;
+}
+
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.notice {
+  color: #52606d;
+}
+
+.error {
+  color: #b42318;
+}
+
+.warning {
+  background: #fef3c7;
+  padding: 0.5rem 0.75rem;
+}
+
+fieldset {
+  margin-bottom: 1rem;
+}
+
+label.field {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0.5rem;
+}
+
+label.checkbox {
+  display: block;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid #e4e7eb;
+}
+
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #1d4ed8;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1rem;
+}
+
+dl div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+dt {
+  font-weight: 600;
+  min-width: 9rem;
+}
+
+dd {
+  margin: 0;
+}
+
+dd ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+a.citation {
+  margin-right: 0.6rem;
+}
+
+tr:target {
+  background: #fef3c7;
+}

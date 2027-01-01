@@ -1,4 +1,19 @@
 {
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "db:migrate": "npm run db:migrate -w @onboarding/api",
+    "db:seed": "npm run db:seed -w @onboarding/api",
+    "dev:api": "npm run dev -w @onboarding/api",
+    "dev:web": "npm run dev -w @onboarding/web",
+    "scenarios": "npm run scenarios -w @onboarding/api",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
   "dependencies": {
     "@neon/config": "^1.20.2",
     "@neon/env": "^2.2.3"
