@@ -10,8 +10,19 @@ import {
   IdentitySchema,
   type RiskIndicators,
 } from "@onboarding/contracts";
-import { type FormEvent, type ReactNode, useState } from "react";
+import { FileText, Plus, Save, Trash2 } from "lucide-react";
+import { type FormEvent, useState } from "react";
+import { useNavigate } from "react-router";
+import { useBreadcrumbs } from "../../components/layout/breadcrumbs";
+import { Button } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
+import { Card } from "../../components/ui/Card";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { Checkbox, Field, Input, Select, Textarea } from "../../components/ui/forms";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { useToast } from "../../components/ui/Toast";
 import { createCase, updateCase } from "../../lib/api";
+import { humanize } from "../../lib/format";
 
 interface DocumentDraft {
   id?: string;
@@ -115,24 +126,29 @@ function toRequest(draft: Draft): CreateCaseRequest & { documents: { id?: string
   };
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
+/**
+ * Reads the API's 400 message, a `z.prettifyError` listing of `✖ message` lines each followed by `→ at path`, into
+ * messages by path, e.g. `customerProfile.email` or `documents[0].metadata.issueDate`.
+ */
+function fieldErrorsFrom(message: string): Record<string, string> {
+  const errors: Record<string, string> = {};
+  let last = "";
+  for (const line of message.split("\n").map((l) => l.trim())) {
+    if (line.startsWith("✖")) last = line.slice(1).trim();
+    else if (line.startsWith("→ at ")) errors[line.slice("→ at ".length)] = last;
+  }
+  return errors;
 }
 
-function Select<T extends string>({ value, options, onChange }: { value: T; options: readonly T[]; onChange: (value: T) => void }) {
+function EnumSelect<T extends string>({ value, options, onChange }: { value: T; options: readonly T[]; onChange: (value: T) => void }) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+    <Select value={value} onChange={(e) => onChange(e.target.value as T)}>
       {options.map((option) => (
         <option key={option} value={option}>
-          {option}
+          {humanize(option)}
         </option>
       ))}
-    </select>
+    </Select>
   );
 }
 
@@ -143,19 +159,21 @@ const riskLabels: Record<keyof RiskIndicators, string> = {
   adverseMedia: "Adverse media",
 };
 
+const grid = "grid gap-4 sm:grid-cols-2";
+
 /** Creates a case, or edits `initial` when given. */
-export function CaseForm({
-  initial,
-  onSaved,
-  onCancel,
-}: {
-  initial?: CaseDetail;
-  onSaved: (caseId: string) => void;
-  onCancel: () => void;
-}) {
+export function CaseForm({ initial }: { initial?: CaseDetail }) {
+  const navigate = useNavigate();
+  const toast = useToast();
   const [draft, setDraft] = useState<Draft>(() => (initial ? toDraft(initial) : emptyDraft));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  useBreadcrumbs(
+    initial
+      ? [{ label: "Cases", to: "/" }, { label: initial.reference, to: `/cases/${initial.id}` }, { label: "Edit" }]
+      : [{ label: "Cases", to: "/" }, { label: "New case" }],
+  );
 
   const set = <K extends Exclude<keyof Draft, "documents">>(section: K, values: Partial<Draft[K]>) =>
     setDraft((d) => ({ ...d, [section]: { ...d[section], ...values } }));
@@ -169,14 +187,20 @@ export function CaseForm({
       request = toRequest(draft);
     } catch (e) {
       setError((e as Error).message);
+      setFieldErrors({});
       return;
     }
     setSaving(true);
     setError(null);
+    setFieldErrors({});
     (initial ? updateCase(initial.id, request) : createCase(request)).then(
-      (saved) => onSaved(saved.id),
+      (saved) => {
+        toast({ tone: "success", title: initial ? "Case saved" : "Case created", description: saved.reference });
+        navigate(`/cases/${saved.id}`);
+      },
       (e: Error) => {
         setError(e.message);
+        setFieldErrors(fieldErrorsFrom(e.message));
         setSaving(false);
       },
     );
@@ -185,145 +209,195 @@ export function CaseForm({
   const { customerProfile: profile, identity, address, employment } = draft;
   return (
     <form onSubmit={submit}>
-      <h2>{initial ? `Edit case ${initial.reference}` : "New case"}</h2>
-      <p className="warning">
-        Enter synthetic data only. Do not enter real names, identity numbers, addresses, or documents.
-      </p>
-      {initial && <p className="notice">Reviews already started keep the case as it was when they started.</p>}
-      <div className="grid">
-        <fieldset>
-          <legend>Customer profile</legend>
-          <Field label="Full name">
-            <input required value={profile.fullName} onChange={(e) => set("customerProfile", { fullName: e.target.value })} />
-          </Field>
-          <Field label="Date of birth">
-            <input required type="date" value={profile.dateOfBirth} onChange={(e) => set("customerProfile", { dateOfBirth: e.target.value })} />
-          </Field>
-          <Field label="Nationality">
-            <input required value={profile.nationality} onChange={(e) => set("customerProfile", { nationality: e.target.value })} />
-          </Field>
-          <Field label="Email">
-            <input required type="email" value={profile.email} onChange={(e) => set("customerProfile", { email: e.target.value })} />
-          </Field>
-          <Field label="Phone">
-            <input required value={profile.phone} onChange={(e) => set("customerProfile", { phone: e.target.value })} />
-          </Field>
-        </fieldset>
-        <fieldset>
-          <legend>Identity</legend>
-          <Field label="Document type">
-            <Select
-              value={identity.documentType}
-              options={IdentitySchema.shape.documentType.options}
-              onChange={(documentType) => set("identity", { documentType })}
-            />
-          </Field>
-          <Field label="Document number">
-            <input required value={identity.documentNumber} onChange={(e) => set("identity", { documentNumber: e.target.value })} />
-          </Field>
-          <Field label="Issuing country">
-            <input required value={identity.issuingCountry} onChange={(e) => set("identity", { issuingCountry: e.target.value })} />
-          </Field>
-          <Field label="Expiry date">
-            <input required type="date" value={identity.expiryDate} onChange={(e) => set("identity", { expiryDate: e.target.value })} />
-          </Field>
-        </fieldset>
-        <fieldset>
-          <legend>Address</legend>
-          <Field label="Line 1">
-            <input required value={address.line1} onChange={(e) => set("address", { line1: e.target.value })} />
-          </Field>
-          <Field label="Line 2 (optional)">
-            <input value={address.line2} onChange={(e) => set("address", { line2: e.target.value })} />
-          </Field>
-          <Field label="City">
-            <input required value={address.city} onChange={(e) => set("address", { city: e.target.value })} />
-          </Field>
-          <Field label="Postal code">
-            <input required value={address.postalCode} onChange={(e) => set("address", { postalCode: e.target.value })} />
-          </Field>
-          <Field label="Country">
-            <input required value={address.country} onChange={(e) => set("address", { country: e.target.value })} />
-          </Field>
-        </fieldset>
-        <fieldset>
-          <legend>Employment</legend>
-          <Field label="Status">
-            <Select value={employment.status} options={EmploymentSchema.shape.status.options} onChange={(status) => set("employment", { status })} />
-          </Field>
-          <Field label="Employer (optional)">
-            <input value={employment.employerName} onChange={(e) => set("employment", { employerName: e.target.value })} />
-          </Field>
-          <Field label="Occupation (optional)">
-            <input value={employment.occupation} onChange={(e) => set("employment", { occupation: e.target.value })} />
-          </Field>
-          <Field label="Industry (optional)">
-            <input value={employment.industry} onChange={(e) => set("employment", { industry: e.target.value })} />
-          </Field>
-          <Field label="Annual income (optional)">
-            <input type="number" min="0" value={employment.annualIncome} onChange={(e) => set("employment", { annualIncome: e.target.value })} />
-          </Field>
-        </fieldset>
-        <fieldset>
-          <legend>Risk indicators</legend>
-          {(Object.keys(riskLabels) as (keyof RiskIndicators)[]).map((key) => (
-            <label key={key} className="checkbox">
-              <input type="checkbox" checked={draft.riskIndicators[key]} onChange={(e) => set("riskIndicators", { [key]: e.target.checked })} />{" "}
-              {riskLabels[key]}
-            </label>
-          ))}
-        </fieldset>
-      </div>
+      <PageHeader
+        title={initial ? `Edit case ${initial.reference}` : "New case"}
+        subtitle={initial ? initial.customerProfile.fullName : "Enter a synthetic applicant for the agents to review."}
+      />
+      <div className="space-y-6">
+        <Callout tone="warning" title="Synthetic data only">
+          Enter synthetic data only. Do not enter real names, identity numbers, addresses, or documents.
+        </Callout>
+        {initial && <Callout>Reviews already started keep the case as it was when they started.</Callout>}
 
-      <h3>Supporting documents</h3>
-      <p className="notice">Synthetic metadata and extracted fields only; no file is uploaded.</p>
-      {draft.documents.map((d, i) => (
-        <fieldset key={d.id ?? `new-${i}`}>
-          <legend>Document {i + 1}</legend>
-          <div className="grid">
-            <div>
-              <Field label="Type">
-                <Select value={d.documentType} options={DocumentSchema.shape.documentType.options} onChange={(documentType) => setDocument(i, { documentType })} />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card title="Customer profile">
+            <div className={grid}>
+              <Field label="Full name" error={fieldErrors["customerProfile.fullName"]} className="sm:col-span-2">
+                <Input required value={profile.fullName} onChange={(e) => set("customerProfile", { fullName: e.target.value })} />
               </Field>
-              <Field label="File reference">
-                <input required value={d.fileReference} onChange={(e) => setDocument(i, { fileReference: e.target.value })} />
+              <Field label="Date of birth" error={fieldErrors["customerProfile.dateOfBirth"]}>
+                <Input required type="date" value={profile.dateOfBirth} onChange={(e) => set("customerProfile", { dateOfBirth: e.target.value })} />
               </Field>
-              <Field label="Extraction">
-                <Select
-                  value={d.extractionStatus}
-                  options={DocumentSchema.shape.extractionStatus.options}
-                  onChange={(extractionStatus) => setDocument(i, { extractionStatus })}
-                />
+              <Field label="Nationality" error={fieldErrors["customerProfile.nationality"]}>
+                <Input required value={profile.nationality} onChange={(e) => set("customerProfile", { nationality: e.target.value })} />
               </Field>
-              <Field label="Issue date (optional)">
-                <input type="date" value={d.issueDate} onChange={(e) => setDocument(i, { issueDate: e.target.value })} />
+              <Field label="Email" error={fieldErrors["customerProfile.email"]}>
+                <Input required type="email" value={profile.email} onChange={(e) => set("customerProfile", { email: e.target.value })} />
               </Field>
-              <Field label="Expiry date (optional)">
-                <input type="date" value={d.expiryDate} onChange={(e) => setDocument(i, { expiryDate: e.target.value })} />
+              <Field label="Phone" error={fieldErrors["customerProfile.phone"]}>
+                <Input required value={profile.phone} onChange={(e) => set("customerProfile", { phone: e.target.value })} />
               </Field>
             </div>
-            <Field label="Extracted fields (one name: value per line, e.g. fullName, dateOfBirth, documentNumber, line1, postalCode)">
-              <textarea rows={6} value={d.extractedText} onChange={(e) => setDocument(i, { extractedText: e.target.value })} />
-            </Field>
-          </div>
-          <button type="button" onClick={() => setDraft((draft) => ({ ...draft, documents: draft.documents.filter((_, j) => j !== i) }))}>
-            Remove document
-          </button>
-        </fieldset>
-      ))}
-      <button type="button" onClick={() => setDraft((draft) => ({ ...draft, documents: [...draft.documents, emptyDocument] }))}>
-        Add document
-      </button>
+          </Card>
 
-      {error && <p className="error">Could not save the case: {error}</p>}
-      <p>
-        <button type="submit" disabled={saving}>
-          {saving ? "Saving…" : initial ? "Save changes" : "Create case"}
-        </button>{" "}
-        <button type="button" onClick={onCancel} disabled={saving}>
-          Cancel
-        </button>
-      </p>
+          <Card title="Identity">
+            <div className={grid}>
+              <Field label="Document type" error={fieldErrors["identity.documentType"]}>
+                <EnumSelect
+                  value={identity.documentType}
+                  options={IdentitySchema.shape.documentType.options}
+                  onChange={(documentType) => set("identity", { documentType })}
+                />
+              </Field>
+              <Field label="Document number" error={fieldErrors["identity.documentNumber"]}>
+                <Input required value={identity.documentNumber} onChange={(e) => set("identity", { documentNumber: e.target.value })} />
+              </Field>
+              <Field label="Issuing country" error={fieldErrors["identity.issuingCountry"]}>
+                <Input required value={identity.issuingCountry} onChange={(e) => set("identity", { issuingCountry: e.target.value })} />
+              </Field>
+              <Field label="Expiry date" error={fieldErrors["identity.expiryDate"]}>
+                <Input required type="date" value={identity.expiryDate} onChange={(e) => set("identity", { expiryDate: e.target.value })} />
+              </Field>
+            </div>
+          </Card>
+
+          <Card title="Address">
+            <div className={grid}>
+              <Field label="Line 1" error={fieldErrors["address.line1"]} className="sm:col-span-2">
+                <Input required value={address.line1} onChange={(e) => set("address", { line1: e.target.value })} />
+              </Field>
+              <Field label="Line 2 (optional)" error={fieldErrors["address.line2"]} className="sm:col-span-2">
+                <Input value={address.line2} onChange={(e) => set("address", { line2: e.target.value })} />
+              </Field>
+              <Field label="City" error={fieldErrors["address.city"]}>
+                <Input required value={address.city} onChange={(e) => set("address", { city: e.target.value })} />
+              </Field>
+              <Field label="Postal code" error={fieldErrors["address.postalCode"]}>
+                <Input required value={address.postalCode} onChange={(e) => set("address", { postalCode: e.target.value })} />
+              </Field>
+              <Field label="Country" error={fieldErrors["address.country"]}>
+                <Input required value={address.country} onChange={(e) => set("address", { country: e.target.value })} />
+              </Field>
+            </div>
+          </Card>
+
+          <Card title="Employment">
+            <div className={grid}>
+              <Field label="Status" error={fieldErrors["employment.status"]}>
+                <EnumSelect value={employment.status} options={EmploymentSchema.shape.status.options} onChange={(status) => set("employment", { status })} />
+              </Field>
+              <Field label="Employer (optional)" error={fieldErrors["employment.employerName"]}>
+                <Input value={employment.employerName} onChange={(e) => set("employment", { employerName: e.target.value })} />
+              </Field>
+              <Field label="Occupation (optional)" error={fieldErrors["employment.occupation"]}>
+                <Input value={employment.occupation} onChange={(e) => set("employment", { occupation: e.target.value })} />
+              </Field>
+              <Field label="Industry (optional)" error={fieldErrors["employment.industry"]}>
+                <Input value={employment.industry} onChange={(e) => set("employment", { industry: e.target.value })} />
+              </Field>
+              <Field label="Annual income (optional)" error={fieldErrors["employment.annualIncome"]}>
+                <Input type="number" min="0" value={employment.annualIncome} onChange={(e) => set("employment", { annualIncome: e.target.value })} />
+              </Field>
+            </div>
+          </Card>
+        </div>
+
+        <Card title="Risk indicators">
+          <div className={grid}>
+            {(Object.keys(riskLabels) as (keyof RiskIndicators)[]).map((key) => (
+              <Checkbox
+                key={key}
+                label={riskLabels[key]}
+                checked={draft.riskIndicators[key]}
+                onChange={(e) => set("riskIndicators", { [key]: e.target.checked })}
+              />
+            ))}
+          </div>
+        </Card>
+
+        <Card title="Supporting documents" description="Synthetic metadata and extracted fields only; no file is uploaded.">
+          {draft.documents.length === 0 && <EmptyState icon={FileText} title="No documents" description="Add the documents this applicant supplied." />}
+          <div className="space-y-4">
+            {draft.documents.map((d, i) => {
+              const path = `documents[${i}]`;
+              return (
+                <fieldset key={d.id ?? `new-${i}`} className="relative rounded-lg border border-slate-200 p-4">
+                  <legend className="float-left mb-4 py-1.5 text-sm font-semibold text-slate-900">Document {i + 1}</legend>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    icon={Trash2}
+                    className="absolute top-4 right-4"
+                    onClick={() => setDraft((draft) => ({ ...draft, documents: draft.documents.filter((_, j) => j !== i) }))}
+                  >
+                    Remove document
+                  </Button>
+                  <div className="clear-both grid gap-4 lg:grid-cols-2">
+                    <div className={grid}>
+                      <Field label="Type" error={fieldErrors[`${path}.documentType`]}>
+                        <EnumSelect
+                          value={d.documentType}
+                          options={DocumentSchema.shape.documentType.options}
+                          onChange={(documentType) => setDocument(i, { documentType })}
+                        />
+                      </Field>
+                      <Field label="Extraction" error={fieldErrors[`${path}.extractionStatus`]}>
+                        <EnumSelect
+                          value={d.extractionStatus}
+                          options={DocumentSchema.shape.extractionStatus.options}
+                          onChange={(extractionStatus) => setDocument(i, { extractionStatus })}
+                        />
+                      </Field>
+                      <Field label="File reference" error={fieldErrors[`${path}.fileReference`]} className="sm:col-span-2">
+                        <Input required value={d.fileReference} onChange={(e) => setDocument(i, { fileReference: e.target.value })} />
+                      </Field>
+                      <Field label="Issue date (optional)" error={fieldErrors[`${path}.metadata.issueDate`]}>
+                        <Input type="date" value={d.issueDate} onChange={(e) => setDocument(i, { issueDate: e.target.value })} />
+                      </Field>
+                      <Field label="Expiry date (optional)" error={fieldErrors[`${path}.metadata.expiryDate`]}>
+                        <Input type="date" value={d.expiryDate} onChange={(e) => setDocument(i, { expiryDate: e.target.value })} />
+                      </Field>
+                    </div>
+                    <Field
+                      label="Extracted fields"
+                      help="One name: value per line, e.g. fullName, dateOfBirth, documentNumber, line1, postalCode"
+                      error={fieldErrors[`${path}.metadata.extractedFields`]}
+                    >
+                      <Textarea rows={7} value={d.extractedText} onChange={(e) => setDocument(i, { extractedText: e.target.value })} className="font-mono text-xs" />
+                    </Field>
+                  </div>
+                </fieldset>
+              );
+            })}
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={Plus}
+            className="mt-4"
+            onClick={() => setDraft((draft) => ({ ...draft, documents: [...draft.documents, emptyDocument] }))}
+          >
+            Add document
+          </Button>
+        </Card>
+
+        {error && (
+          <Callout tone="error" title="Could not save the case">
+            {error}
+          </Callout>
+        )}
+      </div>
+
+      <div className="sticky bottom-0 -mx-8 mt-8 -mb-8 border-t border-slate-200 bg-white/90 px-8 py-4 backdrop-blur">
+        <div className="flex justify-end gap-3">
+          <Button variant="secondary" onClick={() => navigate(initial ? `/cases/${initial.id}` : "/")} disabled={saving}>
+            Cancel
+          </Button>
+          <Button type="submit" icon={Save} loading={saving}>
+            {saving ? "Saving…" : initial ? "Save changes" : "Create case"}
+          </Button>
+        </div>
+      </div>
     </form>
   );
 }

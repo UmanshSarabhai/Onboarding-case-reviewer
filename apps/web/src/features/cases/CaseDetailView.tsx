@@ -1,31 +1,119 @@
-import type { CaseDetail, CaseExecution, DemoFault } from "@onboarding/contracts";
-import { useEffect, useState } from "react";
+import type { CaseDetail, CaseExecution, DemoFault, Document } from "@onboarding/contracts";
+import { FileText, FlaskConical, History, Pencil } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useBreadcrumbs } from "../../components/layout/breadcrumbs";
+import { Badge, type BadgeTone } from "../../components/ui/Badge";
+import { buttonStyles } from "../../components/ui/Button";
+import { Callout } from "../../components/ui/Callout";
+import { Card } from "../../components/ui/Card";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { Skeleton } from "../../components/ui/Skeleton";
+import { StatusBadge } from "../../components/ui/StatusBadge";
+import { Tabs } from "../../components/ui/Tabs";
 import { fetchCase, fetchCaseExecutions } from "../../lib/api";
-import { StartReview } from "../executions/StartReview";
-import { CaseForm } from "./CaseForm";
+import { formatDateTime, humanize, labelFromKey } from "../../lib/format";
+import { AUTONOMY_MODE_LABELS, StartReview } from "../executions/StartReview";
 
 const DEMO_FAULT_DESCRIPTIONS: Record<DemoFault, string> = {
   provider_timeout: "never answers, so every Recommendation Agent attempt times out",
   malformed_output: "replies with an incomplete, invalid object, so every Recommendation Agent attempt is rejected",
 };
 
+const EXTRACTION_TONES: Record<Document["extractionStatus"], BadgeTone> = { pending: "neutral", extracted: "green", failed: "red" };
+
+const TAB_IDS = ["overview", "documents", "reviews"] as const;
+
+function formatValue(value: unknown): ReactNode {
+  if (typeof value === "boolean") return value ? <Badge tone="red">Yes</Badge> : <span className="text-slate-500">No</span>;
+  if (typeof value === "number") return value.toLocaleString();
+  return String(value);
+}
+
 function Fields({ title, values }: { title: string; values: Record<string, unknown> }) {
   return (
-    <section>
-      <h3>{title}</h3>
-      <dl>
+    <Card title={title}>
+      <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
         {Object.entries(values).map(([key, value]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>{String(value)}</dd>
+          <div key={key} className="min-w-0">
+            <dt className="text-xs font-medium text-slate-500">{labelFromKey(key)}</dt>
+            <dd className="mt-1 text-sm break-words text-slate-900">{formatValue(value)}</dd>
           </div>
         ))}
       </dl>
-    </section>
+    </Card>
   );
 }
 
-function PastExecutions({ caseId, onOpen }: { caseId: string; onOpen: (executionId: string) => void }) {
+function Overview({ detail }: { detail: CaseDetail }) {
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <Fields title="Customer profile" values={detail.customerProfile} />
+      <Fields title="Identity" values={{ ...detail.identity, documentType: humanize(detail.identity.documentType) }} />
+      <Fields title="Address" values={detail.address} />
+      <Fields title="Employment" values={{ ...detail.employment, status: humanize(detail.employment.status) }} />
+      <Fields title="Risk indicators" values={detail.riskIndicators} />
+    </div>
+  );
+}
+
+function DocumentCard({ document: d }: { document: Document }) {
+  const extracted = Object.entries(d.metadata.extractedFields);
+  return (
+    <Card
+      title={humanize(d.documentType)}
+      description={<span className="font-mono text-xs break-all">{d.fileReference}</span>}
+      actions={<Badge tone={EXTRACTION_TONES[d.extractionStatus]}>{d.extractionStatus === "extracted" ? "Extracted" : `Extraction ${d.extractionStatus}`}</Badge>}
+    >
+      <dl className="grid grid-cols-2 gap-4">
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Issued</dt>
+          <dd className="mt-1 text-sm text-slate-900">{d.metadata.issueDate ?? "—"}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-medium text-slate-500">Expires</dt>
+          <dd className="mt-1 text-sm text-slate-900">{d.metadata.expiryDate ?? "—"}</dd>
+        </div>
+      </dl>
+      <h3 className="mt-5 text-xs font-medium text-slate-500">Extracted fields</h3>
+      {extracted.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">None</p>
+      ) : (
+        <dl className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {extracted.map(([key, value]) => (
+            <div key={key} className="flex justify-between gap-4 px-3 py-2">
+              <dt className="font-mono text-xs leading-5 text-slate-500">{key}</dt>
+              <dd className="text-right text-sm break-words text-slate-900">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Card>
+  );
+}
+
+function Documents({ documents }: { documents: Document[] }) {
+  if (documents.length === 0) {
+    return (
+      <Card>
+        <EmptyState icon={FileText} title="No supporting documents" description="Edit the case to add synthetic document metadata." />
+      </Card>
+    );
+  }
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      {documents.map((d) => (
+        <DocumentCard key={d.id} document={d} />
+      ))}
+    </div>
+  );
+}
+
+const REVIEW_COLUMNS = ["Started", "Status", "Autonomy mode", "Recommendation", "Reviewer decision", "Completed"];
+
+function PastExecutions({ caseId }: { caseId: string }) {
+  const navigate = useNavigate();
   const [executions, setExecutions] = useState<CaseExecution[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -33,127 +121,140 @@ function PastExecutions({ caseId, onOpen }: { caseId: string; onOpen: (execution
     fetchCaseExecutions(caseId).then(setExecutions, (e: Error) => setError(e.message));
   }, [caseId]);
 
+  if (error) {
+    return (
+      <Callout tone="error" title="Could not load previous reviews">
+        {error}
+      </Callout>
+    );
+  }
   return (
-    <section>
-      <h3>Previous reviews</h3>
-      {error && <p className="error">Could not load previous reviews: {error}</p>}
-      {!error && !executions && <p>Loading previous reviews…</p>}
-      {executions?.length === 0 && <p>No reviews yet.</p>}
-      {executions && executions.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>Started</th>
-              <th>Autonomy mode</th>
-              <th>Status</th>
-              <th>Recommendation</th>
-              <th>Reviewer decision</th>
-              <th>Completed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {executions.map((e) => (
-              <tr key={e.id}>
-                <td>
-                  <button className="link" onClick={() => onOpen(e.id)}>
-                    {new Date(e.startedAt).toLocaleString()}
-                  </button>
-                </td>
-                <td>{e.autonomyMode}</td>
-                <td>{e.status}</td>
-                <td>{e.recommendation ?? "—"}</td>
-                <td>{e.reviewAction ?? "—"}</td>
-                <td>{e.completedAt ? new Date(e.completedAt).toLocaleString() : "—"}</td>
+    <Card title="Previous reviews" description="Each review runs against a snapshot of the case taken when it started." flush>
+      {!executions ? (
+        <div className="space-y-3 p-5" aria-busy>
+          <span className="sr-only">Loading previous reviews…</span>
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-5 w-full" />
+          <Skeleton className="h-5 w-2/3" />
+        </div>
+      ) : executions.length === 0 ? (
+        <EmptyState icon={History} title="No reviews yet" description="Start a review to have the agents assess this case." />
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50/60 text-left text-xs text-slate-500">
+                {REVIEW_COLUMNS.map((column) => (
+                  <th key={column} scope="col" className="px-5 py-3 font-medium">
+                    {column}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {executions.map((e) => (
+                <tr key={e.id} onClick={() => navigate(`/executions/${e.id}`)} className="cursor-pointer transition-colors hover:bg-slate-50">
+                  <td className="px-5 py-3.5 whitespace-nowrap">
+                    <Link to={`/executions/${e.id}`} onClick={(event) => event.stopPropagation()} className="font-medium text-indigo-600 hover:text-indigo-500">
+                      {formatDateTime(e.startedAt)}
+                    </Link>
+                  </td>
+                  <td className="px-5 py-3.5">
+                    <StatusBadge status={e.status} />
+                  </td>
+                  <td className="px-5 py-3.5 text-slate-600">{AUTONOMY_MODE_LABELS[e.autonomyMode]}</td>
+                  <td className="px-5 py-3.5 text-slate-900">{e.recommendation ? humanize(e.recommendation) : <span className="text-slate-500">—</span>}</td>
+                  <td className="px-5 py-3.5 text-slate-900">{e.reviewAction ? humanize(e.reviewAction) : <span className="text-slate-500">—</span>}</td>
+                  <td className="px-5 py-3.5 whitespace-nowrap text-slate-500">{e.completedAt ? formatDateTime(e.completedAt) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
-    </section>
+    </Card>
   );
 }
 
-export function CaseDetailView({
-  caseId,
-  onBack,
-  onReviewStarted,
-  onOpenExecution,
-}: {
-  caseId: string;
-  onBack: () => void;
-  onReviewStarted: (executionId: string) => void;
-  onOpenExecution: (executionId: string) => void;
-}) {
+function LoadingCase() {
+  return (
+    <div aria-busy>
+      <span className="sr-only">Loading case…</span>
+      <Skeleton className="h-8 w-48" />
+      <Skeleton className="mt-3 h-4 w-64" />
+      <Skeleton className="mt-10 h-9 w-80" />
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Skeleton className="h-48 rounded-xl" />
+        <Skeleton className="h-48 rounded-xl" />
+      </div>
+    </div>
+  );
+}
+
+export function CaseDetailView() {
+  const { caseId } = useParams() as { caseId: string };
+  const [searchParams, setSearchParams] = useSearchParams();
   const [detail, setDetail] = useState<CaseDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  useBreadcrumbs([{ label: "Cases", to: "/" }, { label: detail?.reference ?? "Case" }]);
 
   useEffect(() => {
-    if (!editing) fetchCase(caseId).then(setDetail, (e: Error) => setError(e.message));
-  }, [caseId, editing]);
+    fetchCase(caseId).then(setDetail, (e: Error) => setError(e.message));
+  }, [caseId]);
 
-  if (editing && detail) {
-    return <CaseForm initial={detail} onSaved={() => setEditing(false)} onCancel={() => setEditing(false)} />;
+  if (error) {
+    return (
+      <Callout tone="error" title="Could not load case">
+        {error}
+      </Callout>
+    );
   }
+  if (!detail) return <LoadingCase />;
 
+  const tab = TAB_IDS.find((id) => id === searchParams.get("tab")) ?? "overview";
   return (
-    <div>
-      <button onClick={onBack}>← All cases</button>
-      {error && <p className="error">Could not load case: {error}</p>}
-      {!error && !detail && <p>Loading case…</p>}
-      {detail && (
-        <>
-          <h2>Case {detail.reference}</h2>
-          {detail.demoScenario && <p className="notice">Demo scenario: {detail.demoScenario}</p>}
-          {detail.demoFault && (
-            <p className="warning">
-              Synthetic demo fault <code>{detail.demoFault}</code>: when no model is configured, the stub model{" "}
-              {DEMO_FAULT_DESCRIPTIONS[detail.demoFault]}. A real model never sees this marker.
-            </p>
-          )}
-          <button onClick={() => setEditing(true)}>Edit case</button>
-          <StartReview caseId={detail.id} onStarted={onReviewStarted} />
-          <PastExecutions caseId={detail.id} onOpen={onOpenExecution} />
-          <div className="grid">
-            <Fields title="Customer profile" values={detail.customerProfile} />
-            <Fields title="Identity" values={detail.identity} />
-            <Fields title="Address" values={detail.address} />
-            <Fields title="Employment" values={detail.employment} />
-            <Fields title="Risk indicators" values={detail.riskIndicators} />
-          </div>
-          <section>
-            <h3>Supporting documents</h3>
-            <table>
-              <thead>
-                <tr>
-                  <th>Type</th>
-                  <th>File reference</th>
-                  <th>Extraction</th>
-                  <th>Issued</th>
-                  <th>Expires</th>
-                  <th>Extracted fields</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detail.documents.map((d) => (
-                  <tr key={d.id}>
-                    <td>{d.documentType}</td>
-                    <td>{d.fileReference}</td>
-                    <td>{d.extractionStatus}</td>
-                    <td>{d.metadata.issueDate ?? "—"}</td>
-                    <td>{d.metadata.expiryDate ?? "—"}</td>
-                    <td>
-                      {Object.entries(d.metadata.extractedFields)
-                        .map(([key, value]) => `${key}: ${value}`)
-                        .join(", ") || "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        </>
+    <>
+      <PageHeader
+        title={detail.reference}
+        subtitle={detail.customerProfile.fullName}
+        meta={
+          detail.demoScenario && (
+            <Badge icon={FlaskConical}>
+              <span className="sr-only">Demo scenario: </span>
+              {detail.demoScenario}
+            </Badge>
+          )
+        }
+        actions={
+          <>
+            <Link to={`/cases/${detail.id}/edit`} className={buttonStyles("secondary")}>
+              <Pencil aria-hidden className="size-4" />
+              Edit case
+            </Link>
+            <StartReview caseId={detail.id} />
+          </>
+        }
+      />
+      {detail.demoFault && (
+        <Callout tone="warning" title="Synthetic demo fault" className="mb-6">
+          <code className="font-mono text-xs">{detail.demoFault}</code>: when no model is configured, the stub model {DEMO_FAULT_DESCRIPTIONS[detail.demoFault]}. A
+          real model never sees this marker.
+        </Callout>
       )}
-    </div>
+      <Tabs
+        label="Case sections"
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "documents", label: "Documents", count: detail.documents.length },
+          { id: "reviews", label: "Reviews" },
+        ]}
+        value={tab}
+        onChange={(id) => setSearchParams({ tab: id }, { replace: true })}
+      >
+        {tab === "overview" && <Overview detail={detail} />}
+        {tab === "documents" && <Documents documents={detail.documents} />}
+        {tab === "reviews" && <PastExecutions caseId={detail.id} />}
+      </Tabs>
+    </>
   );
 }

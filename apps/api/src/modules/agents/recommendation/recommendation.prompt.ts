@@ -1,14 +1,16 @@
 import type { AgentError } from "@onboarding/contracts";
 import type { RecommendationInput } from "./recommendation.schema";
 
-/** v2 added the repair note; a first attempt's prompt is unchanged from v1. */
-export const RECOMMENDATION_PROMPT_VERSION = "recommendation.prompt.v2";
+/** v3 says what an empty findings list means; v2 added the repair note. */
+export const RECOMMENDATION_PROMPT_VERSION = "recommendation.prompt.v3";
 
 const OPEN = "<untrusted_case_data>";
 const CLOSE = "</untrusted_case_data>";
 
 const SYSTEM = `You are the Recommendation Agent in a decision-support prototype that reviews synthetic bank onboarding cases.
 Three analysis agents have already checked the case. Their accepted findings are your only evidence.
+An agent records a finding only when it detects a problem. An empty findings list means every check passed,
+so recommend "approve" with an empty citedFindingIds list.
 
 Propose exactly one outcome:
 - "approve": no finding stands in the way.
